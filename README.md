@@ -1,265 +1,639 @@
-# Module 2: The Doorbell's Ears
+# The Doorbell's Ears
+## AI255TBD Edge AI Assignment 2
 
-**AI255TBD Edge AI · Module 2 assignment: Sensor Data Acquisition on the Board**
-Team of four · one ESP32-S3-DevKitC-1 N16R8 per team
+**Team 26: ByteNeurons**
 
-Your laptop plays the doorbell's microphone. You stream your team's audio from
-Python to the ESP32-S3. The board keeps the recording, turns it into features
-as the sound arrives, and sends those features back. You prove that nothing was
-lost, build a labelled dataset, and measure how different the board's features
-are from the laptop's.
-
-This README is everything you need: the story, what to do in each mission, clues, and what
-to hand in. **Find your team number in `TEAMS.csv`**; your audio is made from that number, so
-always pass your own number to `team_audio.py`.
-
-**The story.** The smart doorbell from Unit I must hear a spoken command. Before anyone trains
-a model, the company needs to know the doorbell can take sound in fast enough, keep it safely,
-and describe it in numbers a small model can use. Your team gets 144 one-second clips (24 each
-of "on", "off", "stop", "go", other words and silence). The client's brief: *stream all 144
-clips into the doorbell; keep the whole recording in a way that survives a power cut; compute
-log-mel features on the board as the sound arrives and send them back; give us a labelled
-feature dataset; show us what was lost; and tell us how different the board's features are
-from a laptop's, and whether that matters.*
+An ESP32-S3-based Edge AI audio-processing system that receives audio from a computer, extracts Mel-frequency features on the microcontroller, stores recordings in flash memory and evaluates feature accuracy under different configurations.
 
 ---
 
-## 1. What is in this folder
+# 1. Project Overview
 
-| File | What it is | May you edit it? |
-|---|---|---|
-| `team_audio.py` | Your team's audio: 144 one-second clips (24 each of `on`, `off`, `stop`, `go`, `_unknown`, `_silence`). | **No** |
-| `speech_pool.npz` | The recorded words `team_audio.py` uses (780 recordings, many voices). Keep it in the same folder | **No** |
-| `board_link.py` | Talks to the board: `info()`, `stream()`, `save()`, `dump()`, `crc()`. | Yes, you may extend it |
-| `doorbell_board_starter/doorbell_board_starter.ino` | The board sketch. Receives, stores in SRAM or PSRAM, computes features, sends them back. | Yes (Mission 2) |
-| `doorbell_board_starter/features.h` | The board's feature maths. Correct, but slow. | Yes (Mission 3) |
+This project evaluates an embedded audio-processing pipeline using an ESP32-S3 development board.
 
-You write everything else yourself: the quantiser and packer, the NumPy feature
-pipeline, the loss accounting, the labelling, the dataset file and the comparison.
+The system performs the following operations:
 
----
+1. Loads audio clips from the supplied dataset.
+2. Converts audio into the required sampling rate and numerical format.
+3. Transmits audio to the ESP32-S3 over serial communication.
+4. Extracts 40-band Mel features directly on the board.
+5. Stores audio recordings in flash memory.
+6. Recovers recordings after a power cycle.
+7. Evaluates packet loss, transmission speed and feature accuracy.
+8. Compares board-generated features against Python reference implementations.
+9. Evaluates audio classification using a nearest-centroid classifier.
 
-## 2. Set up (do this first, about 30 minutes)
+## Technology Stack
 
-1. Install Python 3.10 or newer, then:
-   ```
-   pip install numpy pyserial matplotlib
-   ```
-2. Install the **Arduino IDE** and the board package **esp32 by Espressif Systems, version 3.x**
-   (Boards Manager).
-3. Open `doorbell_board_starter/doorbell_board_starter.ino`. In **Tools**, set:
-   - Board: **ESP32S3 Dev Module**
-   - USB CDC On Boot: **Enabled**
-   - Leave everything else alone for now. Some of these settings will matter later;
-     working out which ones is part of the assignment.
-4. Upload. The board has two USB-C ports, marked **USB** and **COM** (or UART). The sketch
-   listens on both at once. Plug in both and list them:
-   ```
-   python board_link.py ports
-   ```
-5. Check the board answers, on each port:
-   ```
-   python board_link.py --port <PORT> info
-   ```
-   A line of memory numbers means you are ready.
-6. Check your audio:
-   ```
-   python team_audio.py <TEAM_NUMBER>
-   ```
-   It writes `team_NN_preview.wav` with one clip of each class. Listen to it.
-
-**Before Mission 1:** ask an LLM how many bytes per second you can send to an
-ESP32-S3 over USB. Write its answer in your LLM log.
-
----
-
-## 3. What you need to do
-
-Every mission follows the same loop:
-**write a prediction with a number → measure → explain the gap.**
-Rotate the roles (Builder, Measurer, Skeptic, Scribe) for each mission.
-
-### Mission 1: The pipe (data rate and data type)
-
-Stream with `feat=False, store="none"` so the board only receives.
-
-- [ ] Predict the bytes per second of 16 kHz audio as float32, int16 and int8, and what a 115,200 baud UART can carry.
-- [ ] Measure the speed with `speed=0` on the **COM** port at 115,200, 921,600 and 2,000,000 baud, and on the **USB** port.
-- [ ] Plot speed against baud for each port and explain the difference between the two ports.
-- [ ] Fill in the real-time table: for 16 kHz f32/i16/i8 and 8 kHz i16/i8, can each port carry it at `speed=1`?
-- [ ] Measure the effect of `samples_per_packet` = 8, 64, 320 and 1,024 (each frame carries 13 bytes of header and CRC).
-- [ ] Work out the bytes per second the board sends back as features.
-
-> **Clues.** A UART sends 10 bits per byte (start, 8 data, stop). One port goes through a USB-to-UART bridge chip; the other is USB built into the ESP32-S3. Look up "USB CDC" and ask what a baud rate means to it. pyserial's `write()` can return before the bytes have left your laptop. The first run of anything is often slower.
-
-### Mission 2: What to send, and where to keep it (sampling, quantisation, storage)
-
-- [ ] Write `quantise()` and `pack()` / `unpack()` in NumPy for int16 and int8 with a scale S.
-- [ ] Plot spectra of a silence clip at 48 kHz and at 8 kHz without the filter. Find where the extra peak comes from and calculate its true frequency.
-- [ ] Repeat at 8 kHz with `antialias=True`, and explain why the filter must come before sampling.
-- [ ] Measure SQNR for int16 and int8, on a word clip and on a silence clip. Try a smaller S for int8.
-- [ ] Choose your sampling rate, format and scale, and justify them.
-- [ ] Find the longest recording that fits with `store="sram"`, then use `store="psram"`. If PSRAM refuses, find out why first.
-- [ ] **Code:** finish `cmdSave()` in the sketch so `SAVE` writes the recording to flash with LittleFS.
-- [ ] Make all 144 clips fit in flash (check `fs_total` in `info()`; find the Tools settings that decide it).
-- [ ] Unplug, replug, `dump("flash")` and check the CRC against what you sent. Did the PSRAM copy survive?
-
-> **Clues.** A tone at f, sampled at fs, shows up at its distance from the nearest whole multiple of fs. `np.fft.rfft` and `np.fft.rfftfreq` give a spectrum; plot it in dB. SQNR = 10·log10(signal power / error power). Your module is an **N16R8**: look up what the letters mean, and what "OPI" has to do with PSRAM. The Arduino default for this board assumes a 4 MB flash chip.
-
-### Mission 3: Features on the board (windowing, log-mel/MFCC, speed of compute)
-
-**Before Mission 3:** ask an LLM how long a 512-point FFT takes on an ESP32-S3. Log its answer.
-
-- [ ] Write `features(x, fs, win, hop, nfft, mels, mfcc)` in NumPy, following the recipe in section 5.
-- [ ] Plot the log-mel features of one clip of each class.
-- [ ] Stream 10 s at `speed=1` with features on, using the starter. Read `compute_us` and `lag_s`. Is the board keeping up? Compare what happens on the USB port and on the COM port.
-- [ ] **Code:** make `features.h` fast enough. Every output must stay within **0.05 dB** of your NumPy version. Record the time per frame before and after.
-- [ ] Find the fastest `speed` with features off and with features on. Which is the bottleneck: the pipe or the compute?
-- [ ] Try win 25 ms / hop 10 ms, and 13 MFCCs instead of 40 log-mel values. Report the compute time and the bytes sent back.
-
-> **Clues.** Count how many times the starter calls `cosf` and `sinf` per frame. Look up "twiddle factor table" and "radix-2 FFT". Espressif ships a DSP library for this chip (ESP-DSP); you may use it if you can explain what it does. Compare the board and NumPy on the **same quantised** samples.
-
-### Mission 4: Nothing lost (loss accounting, labelled dataset, data card)
-
-- [ ] Predict how many packets, samples and feature frames there will be for all 144 clips.
-- [ ] Stream all 144 clips at `speed=1`. Check every count: `packets_sent`, `board["frames_ok"]`, `seq_gaps`, `bad_crc`, `samples`, `expected_features` vs received.
-- [ ] Run again with `skip=(10, 11, 200)`. Show that your accounting finds exactly those three packets, and explain what happens to `first_sample` after the gap.
-- [ ] **Code:** make sure a lost packet cannot shift the labels of everything after it.
-- [ ] On the COM port, raise `speed` until data goes missing. Find the fastest zero-loss setting on each port.
-- [ ] Label every feature frame using `first_sample` and `clip_list()`. Decide, and explain, what to do with frames that straddle two clips.
-- [ ] Save the dataset (`.npz` or `.csv`): features, label, clip id and `first_sample` for every frame.
-- [ ] Write the **data card** (half a page): source, stream settings, frames per class, what was lost and how you know, known problems, and what the data should not be used for.
-
-> **Clues.** A sequence number tells you a packet is missing; a CRC tells you a packet is damaged. They catch different failures. Think about what happens when the board's receive buffer fills faster than it reads.
-
-### Mission 5: Laptop vs board (domain shift)
-
-- [ ] Compute laptop features from the **original** float32 clips (16 kHz, filter on) and compare them frame by frame with the board's. Report the mean and worst difference in dB, per band and per class.
-- [ ] Separate the causes: compare the board with NumPy run on the **same quantised** samples.
-- [ ] Repeat for at least two more settings: int8 with S = 1, int8 with a smaller S, and 8 kHz without the filter (compare that one against 8 kHz laptop features from the filtered clips). Show each as a heat map of the difference.
-- [ ] Train a nearest-centroid classifier on laptop features (per-clip mean and standard deviation of each band) using two thirds of the clips. Test it on the other third with laptop features, then with board features, for each setting.
-- [ ] Choose the setting you would ship, and defend it with your numbers.
-
-
-> **Clues.** Nearest centroid: average the training vectors of each class, then label each test vector by the closest average. Standardise each dimension with the training set's mean and spread first. Quantisation noise sets a floor under the quietest bands; clipping moves the loudest.
----
-
-## 4. What to hand in
-
-**Last date of submission: Monday, 30 November 2026.** How to submit will be announced.
-Put everything in one folder named `team_NN_module2/` and zip it.
-
-| # | Item | Format |
-|---|---|---|
-| 1 | Mission records for Missions 1 to 5, each using the eight headings below | PDF |
-| 2 | All your Python code | `.py` or `.ipynb` |
-| 3 | Your finished board sketch (`.ino` + `features.h`) and the Tools settings you used | folder |
-| 4 | Your dataset | `.npz` or `.csv` |
-| 5 | The data card | inside the PDF or as `data_card.md` |
-| 6 | The one-page commitment memo to the client | inside the PDF |
-| 7 | LLM log and team reflection (who held which role in each mission) | inside the PDF |
-
-**The eight headings for every mission record:**
-1. Aim · 2. Background · 3. Prediction · 4. Method · 5. Observations · 6. Analysis · 7. What we learnt · 8. LLM log
-
-**The commitment memo must state:** sampling rate, filter, format and scale (and how the
-doorbell would choose the scale before hearing anything); port, speed and margin over real
-time; where the recording lives, its size, the Tools settings and the room left; feature
-settings, compute time against its budget, and bytes per second sent back; what was lost and
-how you know; the laptop-vs-board difference and whether it matters; and the one thing most
-likely to break your design.
-
-**Live run and live check:** on the day, stream all 144 clips with your memo's settings,
-`SAVE`, unplug and replug, `dump` and check the CRC, and show your loss counts and dataset.
-Then any one of you will be asked how the design changes when one number changes. Everyone
-must be able to answer without a laptop.
-
----
-
-## 5. Quick reference
-
-### The feature recipe (board and NumPy must match)
-1. **Frame:** frame k = samples `k*hop` to `k*hop + win - 1`, whole frames only. Start with win = 30 ms, hop = 20 ms.
-2. **Window:** multiply by `np.hanning(win)`.
-3. **Spectrum:** zero-pad to `nfft` (a power of 2, at least `win`), FFT, then `P[k] = |X[k]|^2 / nfft` for k = 0 … nfft/2.
-4. **Mel bands:** `mels` triangles with edges evenly spaced on mel = 2595·log10(1 + f/700), from 20 Hz to fs/2.
-5. **Log:** `10*log10(max(band, 1e-10))`.
-6. **MFCC (optional):** orthonormal DCT-II of the log-mel vector, keeping the first `mfcc` values.
-
-### Quantisation
-```
-q    = clip(round(x / S * (2**(b-1) - 1)), -2**(b-1), 2**(b-1) - 1)
-xhat = q * S / (2**(b-1) - 1)
-```
-int16: `astype("<i2")`, int8: `astype(np.int8)`, float32: `astype("<f4")`, then `.tobytes()`.
-
-### `team_audio.py`
-```python
-from team_audio import CLASSES, clip_list, get_clip
-clips = clip_list(team)                         # [(clip_id, label), ...] 144 entries
-x = get_clip(team, clip_id, fs=16000, antialias=True)   # float32, 1 s, values in -1..1
-```
-Allowed `fs`: 48000, 24000, 16000, 12000, 8000, 6000, 4000.
-
-### `board_link.py`
-```python
-from board_link import Board
-b = Board("COM5", baud=921600)
-b.info()                       # memory, PSRAM, flash and file-system sizes
-b.set_baud(2000000)            # COM port only
-r = b.stream(payload, fs=16000, fmt="i16", scale=1.0,
-             win=480, hop=320, nfft=512, mels=40, mfcc=0,
-             feat=True, store="psram", max_bytes=0,
-             speed=1.0, samples_per_packet=320, skip=())
-b.save()                       # needs your SAVE code in the sketch
-data = b.dump("psram")         # or "sram" / "flash"
-b.crc("flash")
-```
-What `stream()` returns:
-
-| Key | Meaning |
+| Component | Technology |
 |---|---|
-| `features` | (frames × mels or mfcc) array, computed **on the board** |
-| `first_sample` | index of each frame's first sample, as the board counted it |
-| `compute_us` | board time per frame, in microseconds |
-| `lag_s` | how late each frame arrived after its last sample was due (only when `speed > 0`) |
-| `expected_features`, `lost_features` | how many frames should have come back, and how many did not |
-| `packets_sent`, `bytes_sent`, `send_seconds` | the laptop's side of the stream |
-| `bad_crc_back` | damaged frames on the way back |
-| `board` | the board's own summary: `frames_ok`, `bad_crc`, `seq_gaps`, `dup`, `samples`, `stored`, `store_full`, `features`, `max_us`, `avg_us`, `uart_errors`, `ms` |
-
-`speed=1.0` is real time, `4.0` is four times faster, and `0` is as fast as the link allows.
-`feat=False` makes the board only receive and store.
-
-### Wire format (if you extend the code)
-```
-laptop -> board : A5 5A | type | seq u32 | len u16 | payload | crc32     type 'D' samples, 'E' end
-board -> laptop : B5 5B | type | seq u32 | len u16 | payload | crc32     'F' features, 'S' summary
-```
-Little-endian. The CRC is `zlib.crc32` over type, seq, len and payload. A frame carries at most 4,096 payload bytes.
+| Microcontroller | ESP32-S3 DevKitC-1 N16R8 |
+| Programming language | Python, C++ |
+| Embedded development | Arduino IDE |
+| Audio processing | NumPy, SciPy |
+| Serial communication | PySerial |
+| Feature extraction | Mel filterbank, FFT |
+| Visualisation | Matplotlib |
+| Dataset storage | NumPy NPZ, CSV |
+| Filesystem | LittleFS |
+| Communication | UART |
 
 ---
 
-## 6. Rules for using an LLM
+# 2. Hardware Requirements
 
-- Use it to explain, to check your reasoning, to explain error messages, and for hints. Do not use it for finished code.
-- **The board is the judge.** If an LLM makes a claim you can test, test it.
-- Everyone must be able to explain every line you submit.
-- Keep an LLM log for every mission. Using an LLM costs you nothing; hiding it will.
+You will need:
 
-## 7. When things go wrong
+- ESP32-S3 DevKitC-1 N16R8 development board.
+- USB cable for connecting the board to the computer.
+- Computer running Windows, Linux or macOS.
+- Arduino IDE.
+- Python 3.13 recommended.
 
-| Problem | Try |
+The tested hardware has:
+- 240 MHz CPU.
+- 16 MB flash.
+- 8 MB PSRAM.
+
+## Arduino IDE Configuration
+
+Install Arduino IDE and the ESP32 board support package.
+
+Select:
+
+| Setting | Value |
 |---|---|
-| No port appears | The other USB-C port; a different cable (some carry power only) |
-| Upload fails: "Failed to connect" | Hold **BOOT** while the IDE says "Connecting..." |
-| `info()` times out | Right port? On COM, does your baud match the board's? Press **RST** |
-| `stream()` returns no features | Read `r["board"]["why"]`; a stream with no END stops after 3 s of silence |
-| `ERR no psram` | Read the clues in Mission 2. Don't change code until you know why |
-| `ERR flash full` / `no filesystem` | Check `fs_total` in `info()` and your Tools settings |
-| Board restarts in a loop | Read the serial monitor message before changing anything |
-| A result looks impossible | Good: that is the Skeptic's job. Find another explanation and test it |
+| Board | ESP32S3 Dev Module |
+| USB CDC On Boot | Enabled |
+| CPU Frequency | 240 MHz (WiFi) |
+| Core Debug Level | None |
+| Flash Mode | QIO 80 MHz |
+| Flash Size | 16 MB (128 Mb) |
+| PSRAM | OPI PSRAM |
+| Upload Mode | UART0 / Hardware CDC |
+| Upload Speed | 921600 |
+| USB Mode | Hardware CDC and JTAG |
+| USB DFU On Boot | Disabled |
+| Erase All Flash Before Sketch Upload | Disabled |
 
-Still stuck? Ask a teammate, then an LLM (and check what it says), then your instructor.
+The project uses a custom partition table:
 
-*Predict honestly. Measure carefully. Explain everything.*
+```csv
+# Name,     Type, SubType, Offset,   Size,      Flags
+nvs,        data, nvs,     0x9000,   0x5000,
+phy_init,   data, phy,     0xf000,   0x1000,
+factory,    app,  factory, 0x10000,  0x300000,
+spiffs,     data, spiffs, 0x310000, 0xCF0000,
+```
+
+Select this partition CSV in the Arduino IDE before uploading the firmware.
+
+**Important:** The project firmware uses LittleFS with the configured filesystem partition. Do not change the partition layout when testing the existing project.
+
+---
+
+# 3. Repository Structure
+
+The project is organised into five missions.
+
+```text
+team_26_module2/
+│
+├── team_audio.py
+├── board_link.py
+├── speech_pool.npz
+│
+├── firmware/
+│   └── doorbell_board_starter/
+│       ├── doorbell_board_starter.ino
+│       ├── features.h
+│       └── partitions.csv
+│
+├── mission_1/
+│   ├── throughput_test.py
+│   ├── realtime_test.py
+│   ├── throughput_results.csv
+│   ├── realtime_results.csv
+│   └── plots/
+│
+├── mission_2/
+│   ├── quantisation_experiments.py
+│   ├── storage_test.py
+│   ├── flash_test.py
+│   ├── all_144_flash_test.py
+│   ├── quantisation_results.csv
+│   └── plots/
+│
+├── mission_3/
+│   ├── baseline_test.py
+│   ├── compare_reference.py
+│   ├── board_baseline.npz
+│   ├── reference_comparison.npz
+│   └── plots/
+│
+├── mission_4/
+│   ├── packet_loss_test.py
+│   ├── speed_test.py
+│   ├── build_dataset.py
+│   ├── labelled_features.npz
+│   ├── packet_loss_results.npz
+│   └── speed_results.csv
+│
+└── mission_5/
+    ├── baseline_analysis.py
+    ├── inspect_experiments.py
+    ├── classification_comparison.py
+    ├── generate_heatmaps.py
+    ├── precision_experiment_results.csv
+    ├── labelled feature experiment files (.npz)
+    └── generated plots
+```
+
+The files `team_audio.py`, `speech_pool.npz` and `board_link.py` are shared by the mission scripts. Keep them in the project root.
+
+---
+
+# 4. Software Installation
+
+## Step 1: Install Python
+
+Install Python 3.13.
+
+Verify the installation:
+
+```powershell
+py -3.13 --version
+```
+
+## Step 2: Open the project
+
+Open the `team_26_module2` directory in VS Code.
+
+Open the integrated terminal:
+
+**Terminal → New Terminal**
+
+Make sure the terminal is inside the project root.
+
+## Step 3: Create a virtual environment
+
+```powershell
+py -3.13 -m venv .venv
+```
+
+Activate it:
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks activation, use:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+Then activate the environment again.
+
+## Step 4: Install dependencies
+
+```powershell
+python -m pip install --upgrade pip
+python -m pip install numpy scipy pyserial matplotlib
+```
+
+Verify:
+
+```powershell
+python -c "import numpy, scipy, serial, matplotlib; print('Dependencies installed successfully')"
+```
+
+---
+
+# 5. Connecting to the ESP32-S3
+
+Connect the board to the computer.
+
+The tested configuration used:
+
+- COM9: USB-UART bridge.
+- COM11: Native USB connection.
+
+The experiments use **COM9 at 921600 baud**.
+
+Your computer may assign different COM port numbers. Identify the correct port before running the tests.
+
+List available serial ports:
+
+```powershell
+python board_link.py ports
+```
+
+Check board communication:
+
+```powershell
+python board_link.py --port COM9 ping
+```
+
+Expected result:
+
+```text
+PONG
+```
+
+Retrieve board information:
+
+```powershell
+python board_link.py --port COM9 info
+```
+
+The board information includes CPU frequency, available heap, PSRAM capacity and filesystem information.
+
+**Before running Python experiments, close Arduino Serial Monitor and any other application using the same COM port.**
+
+---
+
+# 6. Running the Missions
+
+Run the missions in numerical order when reproducing the experiments from scratch.
+
+All commands below assume that the terminal is in the `team_26_module2` project root and the virtual environment is activated.
+
+## Mission 1: Transmission and Throughput
+
+**Objective:** Measure data-transfer performance and determine whether the communication link can support real-time audio transmission.
+
+Run:
+
+```powershell
+python mission_1\throughput_test.py
+```
+
+Then:
+
+```powershell
+python mission_1\realtime_test.py
+```
+
+The experiments evaluate:
+
+- Different UART baud rates.
+- float32, int16 and int8 input formats.
+- Different packet sizes.
+- Real-time transmission at 16 kHz and 8 kHz.
+- Sequence gaps and CRC errors.
+
+Generated results include:
+
+- `throughput_results.csv`
+- `realtime_results.csv`
+- Performance plots.
+
+The tested configuration achieved reliable real-time transmission over COM9 at 921600 baud.
+
+## Mission 2: Storage and Flash Recovery
+
+**Objective:** Verify audio storage, flash persistence and recovery after a power cycle.
+
+The individual experiments include:
+
+```powershell
+python mission_2\quantisation_experiments.py
+```
+
+```powershell
+python mission_2\storage_test.py
+```
+
+```powershell
+python mission_2\flash_test.py
+```
+
+For the complete 144-clip recording and recovery test:
+
+```powershell
+python mission_2\all_144_flash_test.py
+```
+
+The full-dataset test:
+
+1. Loads all 144 audio clips.
+2. Streams the audio to the ESP32-S3.
+3. Stores the recording.
+4. Saves the recording to flash.
+5. Verifies the stored data using CRC.
+6. Checks recovery after a power cycle.
+
+The completed experiment recorded:
+
+| Metric | Result |
+|---|---:|
+| Clips | 144 |
+| Samples | 2,304,000 |
+| Audio bytes | 4,608,000 |
+| Storage location | Flash |
+| CRC verification | Passed |
+| Power-cycle recovery | Passed |
+
+**Important:** The full flash experiment takes time. Do not disconnect the board during a save operation.
+
+## Mission 3: Feature Extraction and Optimisation
+
+**Objective:** Implement and optimise feature extraction on the ESP32-S3 and compare it against a Python reference.
+
+Run:
+
+```powershell
+python mission_3\baseline_test.py
+```
+
+Then:
+
+```powershell
+python mission_3\compare_reference.py
+```
+
+The feature pipeline uses:
+
+| Parameter | Value |
+|---|---:|
+| Sampling rate | 16,000 Hz |
+| Window | 480 samples |
+| Hop | 320 samples |
+| FFT size | 512 |
+| Mel bands | 40 |
+| MFCC | Disabled |
+
+The firmware uses a radix-2 Cooley-Tukey FFT.
+
+The numerical comparison checks the board output against the NumPy reference.
+
+Completed result:
+
+- 7,199 feature frames.
+- 40 features per frame.
+- Mean absolute difference: approximately 0.000019 dB.
+- Maximum absolute difference: approximately 0.010945 dB.
+- 100% of values within 0.05 dB.
+
+## Mission 4: Robustness and Dataset Generation
+
+**Objective:** Test packet loss, transmission speed and generate a labelled feature dataset.
+
+Run the full-dataset packet-loss-free test:
+
+```powershell
+python mission_4\build_dataset.py
+```
+
+Run the intentional packet-loss test:
+
+```powershell
+python mission_4\packet_loss_test.py
+```
+
+Run the transmission-speed experiment:
+
+```powershell
+python mission_4\speed_test.py
+```
+
+The packet-loss experiment deliberately skips packets 10, 11 and 200. The board should detect three sequence gaps.
+
+The speed experiment increases the requested transmission speed and records the resulting performance.
+
+The dataset-generation script produces:
+
+```text
+mission_4/labelled_features.npz
+```
+
+This dataset contains:
+
+- 7,056 valid frames.
+- 40 Mel features per frame.
+- 144 clip IDs.
+- Six balanced classes.
+- Original sample positions.
+- Frame numbers.
+
+Each class contains 1,176 labelled frames.
+
+Frames crossing clip boundaries are discarded to avoid mixing audio from adjacent clips.
+
+## Mission 5: Precision and Classification
+
+**Objective:** Evaluate quantisation, sampling rate, feature accuracy and classification performance.
+
+First inspect the existing data:
+
+```powershell
+python mission_5\inspect_experiments.py
+```
+
+Run the baseline analysis:
+
+```powershell
+python mission_5\baseline_analysis.py
+```
+
+Run the precision experiments using the experiment driver included in `mission_5`. These tests evaluate:
+
+- int8 with scale 1.0.
+- int8 with scale 0.5.
+- int8 with scale 0.25.
+- int16 at 8 kHz without antialiasing.
+
+The experiment outputs are stored as compressed NumPy files.
+
+Run the classification comparison:
+
+```powershell
+python mission_5\classification_comparison.py
+```
+
+Generate feature-difference heatmaps:
+
+```powershell
+python mission_5\generate_heatmaps.py
+```
+
+The classification experiment uses:
+
+- Mean and standard deviation of each Mel feature.
+- Nearest-centroid classification.
+- A clip-level training/testing split.
+- Training-only feature standardisation.
+- The same split across configurations.
+
+Completed classification results:
+
+| Configuration | Accuracy |
+|---|---:|
+| int16, 16 kHz | 81.25% |
+| int8, scale 1.0 | 81.25% |
+| int8, scale 0.5 | 81.25% |
+| int8, scale 0.25 | 75.00% |
+| int16, 8 kHz, no AA | 70.83% |
+
+The selected deployment configuration is **16 kHz int8, scale 1.0, with antialiasing enabled**.
+
+---
+
+# 7. Understanding the Generated Files
+
+The project uses several file formats.
+
+| Extension | Purpose |
+|---|---|
+| `.py` | Python experiment scripts |
+| `.ino` | Arduino firmware |
+| `.h` | Embedded C++ header |
+| `.npz` | Compressed NumPy arrays |
+| `.csv` | Experiment measurements |
+| `.png` | Generated plots and heatmaps |
+
+To inspect an NPZ file:
+
+```python
+import numpy as np
+
+data = np.load("mission_4/labelled_features.npz")
+
+print(data.files)
+
+for key in data.files:
+    print(key, data[key].shape)
+```
+
+To read a CSV file:
+
+```python
+import pandas as pd
+
+results = pd.read_csv("mission_1/throughput_results.csv")
+print(results)
+```
+
+---
+
+# 8. Troubleshooting
+
+### Problem: COM port is not available
+
+1. Disconnect and reconnect the ESP32.
+2. Check Device Manager → Ports (COM & LPT).
+3. Run:
+
+```powershell
+python board_link.py ports
+```
+
+4. Update the `PORT` variable in the relevant experiment script.
+
+### Problem: Access denied or port busy
+
+Close Arduino Serial Monitor, other serial terminals and any previous Python process using the board.
+
+### Problem: No response from the board
+
+Check that the correct firmware is uploaded and that the selected COM port is correct.
+
+Try:
+
+```powershell
+python board_link.py --port COM9 ping
+```
+
+### Problem: Missing Python module
+
+Activate the virtual environment and install the missing package.
+
+For example:
+
+```powershell
+python -m pip install pyserial
+```
+
+### Problem: Wrong Python version
+
+Verify:
+
+```powershell
+python --version
+```
+
+The project was tested using Python 3.13. Avoid mixing packages from different Python installations or virtual environments.
+
+### Problem: Packet loss or CRC errors
+
+Check:
+
+- The correct serial port is selected.
+- Baud rate is 921600.
+- No other application is using the port.
+- The board is running the expected firmware.
+- The USB cable and connection are stable.
+
+### Problem: Flash storage fails
+
+Check the partition configuration and filesystem capacity. Do not interrupt the board while writing to flash.
+
+---
+
+# 9. Recommended Deployment Configuration
+
+Based on the completed experiments, the recommended configuration is:
+
+| Parameter | Selected value |
+|---|---|
+| Board | ESP32-S3 DevKitC-1 N16R8 |
+| Sampling rate | 16 kHz |
+| Input format | int8 |
+| Quantisation scale | 1.0 |
+| Antialiasing | Enabled |
+| Window | 480 samples |
+| Hop | 320 samples |
+| FFT | 512 |
+| Mel bands | 40 |
+| UART baud rate | 921600 |
+| Feature classification accuracy | 81.25% |
+
+The selected int8 configuration matches the int16 baseline classification accuracy while avoiding input clipping.
+
+---
+
+# 10. Reproducibility Notes
+
+- Keep `team_audio.py` and `speech_pool.npz` unchanged.
+- Keep the shared `board_link.py` in the project root.
+- Upload the correct firmware before running hardware experiments.
+- Use the same board configuration and partition table for reproducible results.
+- Close other serial applications before starting an experiment.
+- Keep the generated `.npz`, `.csv` and `.png` files as experimental evidence.
+- Do not edit measured result files manually.
+- Some experiments overwrite their output files when run again.
+- Full-dataset tests can take several minutes and require the physical ESP32-S3 board.
+
+For someone who only wants to inspect the completed results, the generated CSV, NPZ and PNG files can be opened without connecting the board.
+
+---
+
+# 11. Final Project Outcome
+
+The project successfully demonstrates:
+
+1. Real-time audio transmission over UART.
+2. Audio storage and flash recovery after a power cycle.
+3. Optimised FFT-based feature extraction on an ESP32-S3.
+4. Packet-loss detection and speed testing.
+5. Generation of a balanced labelled feature dataset.
+6. Numerical comparison between embedded and laptop feature extraction.
+7. Quantisation and sampling-rate evaluation.
+8. Nearest-centroid classification using embedded-generated features.
+
+**Final selected configuration:** 16 kHz, int8, scale 1.0, antialiasing enabled.
+
+**Team:** ByteNeurons, Team 26  
+**Course:** AI255TBD Edge AI  
+**Project:** Assignment 2 – The Doorbell's Ears
