@@ -95,17 +95,65 @@ class FeaturePipeline {
   // The discrete Fourier transform, straight from the formula:
   //   X[k] = sum over n of x[n] * (cos(2*pi*k*n/N) - j*sin(2*pi*k*n/N))
   // Only the first nfft/2+1 outputs are needed (the rest mirror them).
-  void dft() {
-    static float xr[2048];
-    memcpy(xr, re, sizeof(float) * c.nfft);
-    for (int k = 0; k < nb; k++) {
-      float sr = 0, si = 0;
-      for (int n = 0; n < c.win; n++) {          // samples past win are zero padding
-        float a = 2.0f * (float)M_PI * k * n / c.nfft;
-        sr += xr[n] * cosf(a);
-        si -= xr[n] * sinf(a);
-      }
-      re[k] = sr; im[k] = si;
+  
+void dft() {
+    const int N = c.nfft;
+
+    // Bit-reversal permutation
+    int j = 0;
+    for (int i = 1; i < N; i++) {
+        int bit = N >> 1;
+
+        while (j & bit) {
+            j ^= bit;
+            bit >>= 1;
+        }
+
+        j ^= bit;
+
+        if (i < j) {
+            float temp = re[i];
+            re[i] = re[j];
+            re[j] = temp;
+
+            temp = im[i];
+            im[i] = im[j];
+            im[j] = temp;
+        }
     }
-  }
+
+    // Iterative radix-2 Cooley-Tukey FFT
+    for (int len = 2; len <= N; len <<= 1) {
+        float angle = -2.0f * (float)M_PI / len;
+        float wlen_r = cosf(angle);
+        float wlen_i = sinf(angle);
+
+        for (int i = 0; i < N; i += len) {
+            float wr = 1.0f;
+            float wi = 0.0f;
+
+            for (int k = 0; k < len / 2; k++) {
+                int u = i + k;
+                int v = u + len / 2;
+
+                float vr = re[v] * wr - im[v] * wi;
+                float vi = re[v] * wi + im[v] * wr;
+
+                float ur = re[u];
+                float ui = im[u];
+
+                re[u] = ur + vr;
+                im[u] = ui + vi;
+
+                re[v] = ur - vr;
+                im[v] = ui - vi;
+
+                float next_wr = wr * wlen_r - wi * wlen_i;
+                wi = wr * wlen_i + wi * wlen_r;
+                wr = next_wr;
+            }
+        }
+    }
+}
+
 };
