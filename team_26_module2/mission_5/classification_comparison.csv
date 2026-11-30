@@ -1,0 +1,6 @@
+configuration,board_accuracy_percent,laptop_accuracy_percent
+int16_16k_baseline,81.25,81.25
+int8_scale_1,81.25,81.25
+int8_scale_05,81.25,81.25
+int8_scale_025,75.0,75.0
+int16_8khz_noaa,70.83333333333334,70.83333333333334
